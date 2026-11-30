@@ -221,7 +221,7 @@ def parse_timestamp(ts) -> str:
         if isinstance(ts, str):
             dt = datetime.fromisoformat(ts.replace('Z', '+00:00'))
             return dt.strftime('%Y-%m-%d')
-        elif isinstance(ts, (int, float)):
+        elif isinstance(ts, (int, float)) and not isinstance(ts, bool):
             dt = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
             return dt.strftime('%Y-%m-%d')
     except Exception:
@@ -263,8 +263,8 @@ def analyze_session_file(session_file: Path) -> tuple[str, dict, dict]:
                     continue
 
                 ts = data.get("timestamp", "")
-                # Unix timestamp zero is a date, even though it is falsy.
-                if ts or (ts == 0 and ts is not False):
+                # Unix timestamp zero is a date, even though it is falsy; booleans are not.
+                if not isinstance(ts, bool) and (ts or ts == 0):
                     session_date = parse_timestamp(ts)
 
                 message = data.get("message", {})

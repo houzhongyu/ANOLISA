@@ -764,6 +764,31 @@ class TestUtf8JsonBoundaries(SessionLogsTestCase):
         self.assertEqual(report["workspaces"], {"agent-1": workspace})
         self.assertIn(workspace.encode("utf-8"), output.read_bytes())
 
+    def test_boolean_timestamp_returns_unknown_instead_of_epoch_date(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        try:
+            import skill_usage_from_session_logs as skill_usage
+
+            self.assertEqual(skill_usage.parse_timestamp(True), "unknown")
+            self.assertEqual(skill_usage.parse_timestamp(False), "unknown")
+            self.assertEqual(skill_usage.parse_timestamp(0), "1970-01-01")
+            self.write_log([
+                json.dumps({
+                    "timestamp": True,
+                    "message": {
+                        "content": [{
+                            "type": "toolCall",
+                            "arguments": {"command": "python /skills/web/run.py"},
+                        }]
+                    },
+                })
+            ])
+            _, _, by_date = skill_usage.analyze_session_file(self.log)
+            self.assertEqual(by_date, {"unknown": {"web": 1}})
+        finally:
+            sys.path.pop(0)
+            sys.modules.pop("skill_usage_from_session_logs", None)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
