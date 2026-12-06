@@ -348,3 +348,24 @@ def test_invalid_mode_writes_diagnostic_and_is_equivalent_to_unset(mock_cli) -> 
     assert "banana" in proc.stderr
     assert "rm -rf /secret/path" not in proc.stderr
     assert capture.exists()
+
+
+@pytest.mark.parametrize("mode", ("ask", "block", "deny"))
+@pytest.mark.parametrize(
+    "malformed_findings",
+    (["not-a-dict"], [None, 42]),
+)
+def test_malformed_non_dict_findings_fail_open_without_zero_finding_block(
+    mock_cli, mode: str, malformed_findings: list[object]
+) -> None:
+    payload = json.dumps({"verdict": "deny", "findings": malformed_findings})
+    env, _capture = mock_cli(
+        output=payload,
+        extra={"CODE_SCANNER_MODE": mode},
+    )
+
+    proc = _run_hook(_pre_tool_input("rm -rf /secret/path"), env)
+
+    assert proc.returncode == 0
+    assert proc.stdout == ""
+    assert "rm -rf /secret/path" not in proc.stderr
