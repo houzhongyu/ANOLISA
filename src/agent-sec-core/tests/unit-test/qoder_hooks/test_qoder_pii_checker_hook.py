@@ -544,3 +544,87 @@ def test_risk_summary_uses_finding_severity_and_verdict_fallback() -> None:
     assert hook._risk_summary("warn", findings) == (
         "Detected 3 sensitive data findings (1 high risk, 2 general risk)"
     )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        {"hook_event_name": "UserPromptSubmit", "prompt": "api key sk-live-secret"},
+        {"hook_event_name": "PreToolUse", "tool_input": {"token": "sk-live-secret"}},
+        {
+            "hook_event_name": "PostToolUse",
+            "tool_response": {"content": "password=secret"},
+        },
+    ),
+)
+@pytest.mark.parametrize("malformed_findings", (["not-a-dict"], [None, 42]))
+def test_malformed_non_dict_findings_fail_open_without_zero_finding_block(
+    mock_cli, payload: dict[str, object], malformed_findings: list[object]
+) -> None:
+    scan_output = json.dumps({"verdict": "deny", "findings": malformed_findings})
+    env, _capture = mock_cli(
+        output=scan_output,
+        extra={"PII_CHECKER_MODE": "block"},
+    )
+
+    proc = _run_hook(payload, env)
+
+    assert proc.returncode == 0
+    assert proc.stdout == ""
+
+
+def test_truncated_summary_with_positive_counts_still_enforces_block(mock_cli) -> None:
+    scan_output = json.dumps(
+        {
+            "verdict": "deny",
+            "findings": [],
+            "summary": {
+                "findings_truncated": True,
+                "total": 5,
+                "by_severity": {"deny": 3, "warn": 2},
+            },
+        }
+    )
+    env, _capture = mock_cli(
+        output=scan_output,
+        extra={"PII_CHECKER_MODE": "block"},
+    )
+
+    output = _stdout_json(
+        _run_hook(
+            {"hook_event_name": "UserPromptSubmit", "prompt": "secret data"},
+            env,
+        )
+    )
+
+    assert output["decision"] == "deny"
+    assert (
+        "Detected 5 sensitive data findings (3 high risk, 2 general risk; details omitted)"
+        in output["reason"]
+    )
+
+
+def test_truncated_summary_with_zero_total_fails_open(mock_cli) -> None:
+    scan_output = json.dumps(
+        {
+            "verdict": "deny",
+            "findings": ["not-a-dict"],
+            "summary": {
+                "findings_truncated": True,
+                "total": 0,
+                "by_severity": {"deny": 0, "warn": 0},
+            },
+        }
+    )
+    env, _capture = mock_cli(
+        output=scan_output,
+        extra={"PII_CHECKER_MODE": "block"},
+    )
+
+    proc = _run_hook(
+        {"hook_event_name": "UserPromptSubmit", "prompt": "secret data"},
+        env,
+    )
+
+    assert proc.returncode == 0
+    assert proc.stdout == ""
