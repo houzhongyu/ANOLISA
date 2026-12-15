@@ -244,6 +244,68 @@ def test_redaction_failure_drops_raw_value_but_keeps_hash_and_model(monkeypatch)
     assert safe_record["metrics"]["model_id"] == "gpt-5"
 
 
+@pytest.mark.parametrize(
+    ("payload", "metric_key", "expected_value"),
+    [
+        (_base("Stop", last_assistant_message=""), "response", ""),
+        (_base("UserPromptSubmit", prompt="   \t\n"), "prompt", "   \t\n"),
+        (
+            _base("PostToolUse", tool_use_id="tool-123", tool_response=None),
+            "result",
+            None,
+        ),
+    ],
+    ids=["empty-stop-response", "blank-prompt", "none-tool-response"],
+)
+def test_redaction_skips_none_and_blank_sensitive_values(
+    monkeypatch, payload, metric_key, expected_value
+):
+    def fail_redact(_text, _security_trace_context):
+        raise AssertionError("_redact_text should not be called for empty/None values")
+
+    monkeypatch.setattr(observability_hook, "_redact_text", fail_redact)
+    record = _record(payload)
+
+    safe_record = observability_hook._redact_observability_record(record)
+
+    assert metric_key in safe_record["metrics"]
+    assert safe_record["metrics"][metric_key] == expected_value
+
+
+def test_main_empty_stop_response_records_without_scan_pii(monkeypatch, capsys):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        assert "scan-pii" not in cmd
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(observability_hook.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        io.StringIO(json.dumps(_base("Stop", last_assistant_message=""))),
+    )
+
+    observability_hook.main()
+
+    assert json.loads(capsys.readouterr().out) == {}
+    assert len(calls) == 1
+    command, kwargs = calls[0]
+    assert command == [
+        "agent-sec-cli",
+        "observability",
+        "record",
+        "--format",
+        "json",
+        "--stdin",
+    ]
+    recorded = json.loads(kwargs["input"])
+    assert recorded["metrics"]["response"] == ""
+    assert recorded["metrics"]["output_kind"] == "empty"
+    assert recorded["metrics"]["assistant_texts_count"] == 0
+
+
 def test_main_redacts_then_records_and_returns_noop(monkeypatch, capsys):
     calls = []
 
