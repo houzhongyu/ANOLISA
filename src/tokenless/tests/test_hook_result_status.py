@@ -75,6 +75,45 @@ class HookResultStatusTests(unittest.TestCase):
             with self.subTest(status=status, flag=flag, process=process):
                 self.assertEqual(result_status(status, flag, process), expected)
 
+    def test_non_integer_and_boolean_exit_codes_do_not_mark_error(self):
+        for key in ("exit_code", "exitCode", "returncode", "return_code"):
+            for value in (True, False, "0", "1", "", 1.0):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(
+                        result_status("success", False, {key: value}), "success"
+                    )
+                    self.assertEqual(
+                        result_status("success", False, {"process": {key: value}}),
+                        "success",
+                    )
+        self.assertEqual(
+            result_status("success", False, {"exit_code": 0, "exitCode": 1}),
+            "error",
+        )
+        self.assertEqual(
+            result_status(
+                "success", False, {"exit_code": 0, "process": {"returncode": 2}}
+            ),
+            "error",
+        )
+
+    def test_empty_and_falsy_error_fields_do_not_mark_error(self):
+        for value in (None, "", "   ", False, 0, {}, []):
+            with self.subTest(falsy_error=value):
+                self.assertEqual(
+                    result_status("", False, {"stdout": "ok", "exit_code": 0, "error": value}),
+                    "success",
+                )
+        for value in ("failed", True, 1, {"message": "failed"}, ["err"]):
+            with self.subTest(truthy_error=value):
+                self.assertEqual(
+                    result_status("", False, {"stdout": "ok", "exit_code": 0, "error": value}),
+                    "error",
+                )
+        self.assertEqual(result_status(None, False, None), "success")
+        self.assertEqual(result_status(" ERROR ", False, None), "error")
+        self.assertEqual(result_status(" denied ", False, None), "denied")
+
     def test_failed_retrieve_is_not_advertised_as_successful_recovery(self):
         adapter = load_adapter("qoder-cli")
         marker = "0123456789abcdef01234567"

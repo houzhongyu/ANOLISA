@@ -72,17 +72,34 @@ def process_result(value: object) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def result_status(status: str, is_error: bool, process: dict | None) -> str:
-    status = str(status).lower()
-    if status in {"error", "interrupted", "denied"}:
-        return status
+def _has_error_value(value: object) -> bool:
+    """Return True when a structured ``error`` field carries a real error."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    return bool(value)
+
+
+def _has_nonzero_exit_code(process: dict) -> bool:
+    """Return True when any integer (non-bool) exit code alias is non-zero."""
+    for source in (process, process.get("process")):
+        if not isinstance(source, dict):
+            continue
+        for key in ("exit_code", "exitCode", "returncode", "return_code"):
+            value = source.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value != 0:
+                return True
+    return False
+
+
+def result_status(status: str | None, is_error: bool, process: dict | None) -> str:
+    normalized = str(status or "").strip().lower()
+    if normalized in {"error", "interrupted", "denied"}:
+        return normalized
     if is_error or (
         process is not None
         and (
-            process.get("error") is not None
-            or process.get("exit_code") not in (None, 0)
-            or process.get("exitCode") not in (None, 0)
-            or extract_exit_code(process) not in (None, 0)
+            _has_error_value(process.get("error"))
+            or _has_nonzero_exit_code(process)
         )
     ):
         return "error"

@@ -638,6 +638,43 @@ class HermesLifecycleTest(unittest.TestCase):
             self.plugin._protocol_status("", error_payload, is_shell=False), "error"
         )
 
+    def test_post_tool_treats_empty_and_false_error_as_absent_in_terminal_envelope(self):
+        self.response = {
+            "output": "compressed output",
+            "disposition": "applied",
+            "recoverability": "retrievable",
+        }
+        for empty_error in ("", "   ", False):
+            for exit_code, expected_status in ((0, "success"), (101, "error")):
+                with self.subTest(error=empty_error, exit_code=exit_code):
+                    self.requests.clear()
+                    envelope = {
+                        "output": "line\n" * 40,
+                        "exit_code": exit_code,
+                        "error": empty_error,
+                    }
+                    encoded = json.dumps(envelope)
+                    self.assertEqual(
+                        self.plugin._protocol_status("", encoded), expected_status
+                    )
+                    result = self.plugin.on_transform_tool_result(
+                        tool_name="terminal",
+                        args={"command": "cargo test"},
+                        result=encoded,
+                        status="",
+                        session_id="session-1",
+                        tool_call_id="call-empty-err",
+                    )
+                    decoded = json.loads(result)
+                    self.assertEqual(decoded["output"], "compressed output")
+                    self.assertEqual(decoded["exit_code"], exit_code)
+                    self.assertEqual(decoded["error"], empty_error)
+                    req = self.requests[-1][1]["input"]
+                    self.assertEqual(req["content"], envelope["output"])
+                    self.assertEqual(req["status"], expected_status)
+                    self.assertEqual(req["exit_code"], exit_code)
+                    self.assertTrue(req["capabilities"]["replace_output"])
+
 
 @unittest.skipUnless(os.path.exists(_DEBUG_TOKENLESS_BIN), "tokenless debug binary not built")
 class HermesRealBinaryTest(unittest.TestCase):

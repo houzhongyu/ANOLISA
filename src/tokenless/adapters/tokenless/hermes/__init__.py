@@ -341,6 +341,13 @@ def _extract_hermes_exit_code(parsed: dict[str, Any]) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _has_error_value(value: Any) -> bool:
+    """Return True when a Hermes envelope ``error`` field carries an actual error."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    return bool(value)
+
+
 def _protocol_status(status: Any, result: str, *, is_shell: bool = True) -> str | None:
     """Map Hermes status, deriving it for hosts that omit the field."""
     if isinstance(status, str) and status:
@@ -360,7 +367,7 @@ def _protocol_status(status: Any, result: str, *, is_shell: bool = True) -> str 
         return "success"
     if not isinstance(parsed, dict):
         return "success"
-    if parsed.get("error"):
+    if _has_error_value(parsed.get("error")):
         return "error"
     if not is_shell:
         return "success"
@@ -530,7 +537,7 @@ def on_transform_tool_result(
             raw_error = parsed_result.get("error")
             if (
                 isinstance(raw_output, str)
-                and raw_error is None
+                and not _has_error_value(raw_error)
                 and (protocol_status == "success" or bool(raw_output))
             ):
                 shell_envelope = parsed_result
