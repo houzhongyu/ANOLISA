@@ -64,6 +64,22 @@ class TestValidateCronExpr:
     def test_rejects_line_breaks_and_percent(self, expr):
         assert validate_cron_expr(expr) is False
 
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            "# 0 * * *",
+            "0 * * * #comment",
+            "PATH=/tmp 0 * * *",
+            "MAILTO=user@example.com * * * *",
+            "0 * * * *=1",
+            "0 * * * *\x00",
+            "0 * * * *\x1b",
+            "0 * * * *\x7f",
+        ],
+    )
+    def test_rejects_comment_assignment_and_control_chars(self, expr):
+        assert validate_cron_expr(expr) is False
+
 
 class TestParseSchedulesUpdate:
     def test_exact_duplicates_keep_first_position_and_remove_once(self) -> None:
@@ -616,6 +632,43 @@ class TestCronLineBreakGuard:
         assert result is False
         mock_read.assert_not_called()
         mock_write.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "bad_schedule",
+        [
+            "# 0 * * *",
+            "0 * * * #comment",
+            "PATH=/tmp 0 * * *",
+            "0 * * * *\x00",
+            "not-a-cron",
+        ],
+    )
+    @patch("hermes.cron._write_crontab", return_value=True)
+    @patch("hermes.cron._read_crontab")
+    def test_sync_fails_closed_on_unowned_or_invalid_schedules(
+        self, mock_read, mock_write, bad_schedule
+    ):
+        assert CrontabManager.sync("/ws", [bad_schedule]) is False
+        mock_read.assert_not_called()
+        mock_write.assert_not_called()
+
+    def test_sync_trims_schedule_padding_so_written_entries_stay_removable(self):
+        installed: list[str] = []
+
+        def write(lines: list[str]) -> bool:
+            installed[:] = list(lines)
+            return True
+
+        with (
+            patch("hermes.cron._read_crontab", side_effect=lambda: list(installed)),
+            patch("hermes.cron._write_crontab", side_effect=write),
+        ):
+            assert CrontabManager.sync("/ws", ["  0 2 * * 1  "]) is True
+            assert len(installed) == 1
+            assert installed[0].startswith("0 2 * * 1 ")
+            assert CrontabManager.list_installed("/ws") == ["0 2 * * 1"]
+            assert CrontabManager.remove("/ws") is True
+            assert installed == []
 
 
 class TestCrontabLock:

@@ -77,6 +77,19 @@ describe("validateCronExpr", () => {
   ])("rejects line breaks and percent in %j", (expr) => {
     expect(validateCronExpr(expr)).toBe(false);
   });
+
+  it.each([
+    "# 0 * * *",
+    "0 * * * #comment",
+    "PATH=/tmp 0 * * *",
+    "MAILTO=user@example.com * * * *",
+    "0 * * * *=1",
+    "0 * * * *\x00",
+    "0 * * * *\x1b",
+    "0 * * * *\x7f",
+  ])("rejects comment, assignment, and control chars in %j", (expr) => {
+    expect(validateCronExpr(expr)).toBe(false);
+  });
 });
 
 describe("parseSchedulesUpdate", () => {
@@ -519,6 +532,32 @@ describe("cron executable discovery", () => {
     expect(mockRunCrontab).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "# 0 * * *",
+    "0 * * * #comment",
+    "PATH=/tmp 0 * * *",
+    "0 * * * *\x00",
+    "not-a-cron",
+  ])("fails closed on unowned or invalid schedule %j before touching crontab", async (badSchedule) => {
+    expect(await CrontabManager.sync("/ws", [badSchedule])).toBe(false);
+    expect(mockRunCrontab).not.toHaveBeenCalled();
+  });
+
+  it("trims schedule padding during sync so written entries stay owned and removable", async () => {
+    let installed = "";
+    mockRunCrontab.mockImplementation(async (args: string[], opts?: { input?: string }) => {
+      if (args[0] === "-l") return { exitCode: 0, stdout: installed, stderr: "" };
+      installed = opts?.input ?? "";
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+
+    expect(await CrontabManager.sync("/ws", ["  0 2 * * 1  "])).toBe(true);
+    expect(installed.startsWith("0 2 * * 1 ")).toBe(true);
+    expect(await CrontabManager.listInstalled("/ws")).toEqual(["0 2 * * 1"]);
+    expect(await CrontabManager.remove("/ws")).toBe(true);
+    expect(installed).toBe("");
+  });
+
   it("executes a discovered launcher with a restricted cron PATH and literal shell characters", async () => {
     const fs = await vi.importActual<typeof import("fs")>("fs");
     const directory = fs.mkdtempSync(resolve("node_modules", "cron-launcher-"));
@@ -694,6 +733,14 @@ describe("CrontabManager.listInstalled", () => {
 
     const result = await CrontabManager.listInstalled("/ws");
     expect(result).toEqual(["0 * * * *"]);
+  });
+
+  it("preserves all five schedule fields when a matching crontab line has leading whitespace", async () => {
+    const line = `  0 2 * * 1 ws-ckpt ${legacyArgs}`;
+    mockRunCrontab.mockResolvedValue({ exitCode: 0, stdout: line + "\n", stderr: "" });
+
+    const result = await CrontabManager.listInstalled("/ws");
+    expect(result).toEqual(["0 2 * * 1"]);
   });
 
   it("returns empty for no match", async () => {

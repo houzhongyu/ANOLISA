@@ -4,9 +4,10 @@ import { tmpdir } from "os";
 import { delimiter, dirname, isAbsolute, join } from "path";
 import { isWorkspacePathSelector, runCrontab } from "./commands.js";
 
-const CRON_RE = /^\S+(?:[ \t]+\S+){4}$/;
+const CRON_RE = /^[^\s#=]+(?:[ \t]+[^\s#=]+){4}$/;
 const LINE_BREAK_RE = /[\n\r]/;
-const UNSAFE_SCHEDULE_RE = /[\n\r%]/;
+// Reject line breaks, %, NUL, and other ASCII control characters (except horizontal tab).
+const UNSAFE_SCHEDULE_RE = /[\x00-\x08\x0a-\x1f\x7f%]/;
 // Cron pairs backslashes before %, so a literal backslash before % cannot be
 // escaped reliably; such workspaces are rejected instead.
 const UNSAFE_WORKSPACE_RE = /\\%/;
@@ -32,7 +33,7 @@ function scheduleIndex(schedules: string[], expr: string): number {
 }
 
 export function validateCronExpr(expr: string): boolean {
-  if (UNSAFE_SCHEDULE_RE.test(expr)) return false;
+  if (typeof expr !== "string" || UNSAFE_SCHEDULE_RE.test(expr)) return false;
   return CRON_RE.test(trimCronPadding(expr));
 }
 
@@ -332,10 +333,11 @@ export class CrontabManager {
     if (target === null) return { ok: false };
     return withLock(async () => {
       // Fail closed: never touch the crontab when an interpolated value
-      // could split a line or inject stdin via % (see buildCronLine).
+      // could split a line, inject stdin via %, or emit an unowned
+      // comment/assignment line (see buildCronLine).
       if (
         LINE_BREAK_RE.test(target) ||
-        schedules.some((s) => UNSAFE_SCHEDULE_RE.test(s))
+        schedules.some((s) => !validateCronExpr(s))
       ) {
         return false;
       }
@@ -351,7 +353,7 @@ export class CrontabManager {
       if (lines === null) return false;
       const kept = lines.filter((l) => !matchesWorkspace(l, workspace, target));
       for (const s of schedules) {
-        kept.push(buildCronLine(target, s, binary));
+        kept.push(buildCronLine(target, trimCronPadding(s), binary));
       }
       return writeCrontab(kept);
     }, options);
@@ -442,7 +444,7 @@ export class CrontabManager {
     const result: string[] = [];
     for (const line of lines) {
       if (!matchesWorkspace(line, workspace, target)) continue;
-      const parts = line.split(/\s+/);
+      const parts = line.trim().split(/\s+/);
       if (parts.length >= 5) result.push(parts.slice(0, 5).join(" "));
     }
     return result;

@@ -71,8 +71,9 @@ _LOCK_PATH = _default_lock_path()
 _LOCK_MAX_WAIT_S = 5.0
 _LOCK_POLL_INTERVAL_S = 0.05
 
-_CRON_RE = re.compile(r"^\S+(?:[ \t]+\S+){4}$")
-_CRON_UNSAFE_SCHEDULE_CHARS = ("\n", "\r", "%")
+_CRON_RE = re.compile(r"^[^\s#=]+(?:[ \t]+[^\s#=]+){4}$")
+# Reject line breaks, %, NUL, and other ASCII control characters (except horizontal tab).
+_CRON_UNSAFE_SCHEDULE_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f%]")
 # Cron pairs backslashes before %, so a literal backslash before % cannot be
 # escaped reliably; such workspaces are rejected instead.
 _CRON_UNSAFE_WORKSPACE_SEQ = "\\%"
@@ -199,7 +200,7 @@ def _schedule_index(schedules: List[str], expr: str) -> Optional[int]:
 
 def validate_cron_expr(expr: str) -> bool:
     """Return True if expr looks like a valid single-line 5-field cron expression."""
-    if any(ch in expr for ch in _CRON_UNSAFE_SCHEDULE_CHARS):
+    if not isinstance(expr, str) or _CRON_UNSAFE_SCHEDULE_RE.search(expr):
         return False
     return bool(_CRON_RE.match(_trim_cron_padding(expr)))
 
@@ -331,14 +332,12 @@ class CrontabManager:
 
         def _do():
             # Fail closed: never touch the crontab when an interpolated
-            # value could split a line or inject stdin via % (see _build_cron_line).
+            # value could split a line, inject stdin via %, or emit an
+            # unowned comment/assignment line (see _build_cron_line).
             if (
                 "\n" in target
                 or "\r" in target
-                or any(
-                    any(ch in s for ch in _CRON_UNSAFE_SCHEDULE_CHARS)
-                    for s in schedules
-                )
+                or any(not validate_cron_expr(s) for s in schedules)
             ):
                 return False
             # A backslash before % cannot reach the job intact, so refuse to
@@ -363,7 +362,7 @@ class CrontabManager:
                 return False
             kept = [l for l in lines if not _match_workspace(l, workspace, target)]
             for s in schedules:
-                kept.append(_build_cron_line(target, s, binary))
+                kept.append(_build_cron_line(target, _trim_cron_padding(s), binary))
             return _write_crontab(kept)
         return CrontabManager._with_lock(_do)
 
