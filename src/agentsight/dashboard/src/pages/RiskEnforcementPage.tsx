@@ -20,12 +20,15 @@ import { useI18n, useLocaleTag } from '../i18n';
 import type { MessageKey } from '../i18n';
 
 function policyFilePath(policyDsl: string): string {
-  const matches = policyDsl
-    .split(/\r?\n/)
-    .map((line) => line.match(/^\s*source [A-Z_][A-Z0-9_]* = file "([^"]+)"\s*$/)
-      ?? line.match(/^\s*block open file "([^"]+)" if AGENT\s*$/))
-    .filter((match): match is RegExpMatchArray => match !== null);
-  return matches.length === 1 ? matches[0][1] : '—';
+  const paths: string[] = [];
+  for (const line of policyDsl.split(/\r?\n/)) {
+    const match = line.match(/^\s*source [A-Z_][A-Z0-9_]* = file "([^"]+)"\s*$/)
+      ?? line.match(/^\s*block open file "([^"]+)" if AGENT\s*$/);
+    if (match && !paths.includes(match[1])) {
+      paths.push(match[1]);
+    }
+  }
+  return paths.length > 0 ? paths.join(', ') : '—';
 }
 
 const modeLabels: Record<EnforcementPolicyMode, MessageKey> = {

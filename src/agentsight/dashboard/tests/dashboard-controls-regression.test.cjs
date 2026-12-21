@@ -1455,3 +1455,78 @@ for (const outcome of ['resolve', 'reject']) {
     );
   });
 }
+
+test('RiskEnforcementPage displays all unique file paths from multi-file policy DSL', async () => {
+  const driver = createHooksDriver();
+  const bindings = [
+    {
+      state: 'enforced',
+      request: {
+        binding_id: 'multi-source',
+        agent_id: 'agent-a',
+        root_pid: 101,
+        policy_id: 'credential',
+        policy_dsl: [
+          'source CRED_1 = file "/home/user/.env"',
+          'source CRED_2 = file "/home/user/.ssh/id_rsa"',
+          'source CRED_DUP = file "/home/user/.env"',
+          'audit connect public_ipv4 if tainted(CRED_1)',
+        ].join('\n'),
+      },
+    },
+    {
+      state: 'enforced',
+      request: {
+        binding_id: 'multi-block',
+        agent_id: 'agent-b',
+        root_pid: 202,
+        policy_id: 'file-read',
+        policy_dsl: [
+          'block open file "/etc/shadow" if AGENT',
+          'block open file "/tmp/secret.key" if AGENT',
+        ].join('\n'),
+      },
+    },
+    {
+      state: 'enforced',
+      request: {
+        binding_id: 'no-files',
+        agent_id: 'agent-c',
+        root_pid: 303,
+        policy_id: 'custom',
+        policy_dsl: 'audit connect public_ipv4',
+      },
+    },
+  ];
+  const page = loadPageModule('src/pages/RiskEnforcementPage.tsx', {
+    'react-router-dom': { useSearchParams: () => [new URLSearchParams(), () => {}] },
+    '../i18n': { useI18n: () => ({ t: (key) => key }), useLocaleTag: () => 'en-US' },
+    '../utils/apiClient': {
+      fetchEnforcementHealth: async () => ({ ready: true, capabilities: {} }),
+      fetchEnforcementBindings: async () => ({ bindings }),
+      fetchEnforcementViolations: async () => ({ violations: [] }),
+      enforcementSupportsMode: () => true,
+      enforcementViolationTotal: () => 0,
+    },
+    '../utils/enforcementMode': {
+      effectiveBindingMode: () => 'audit',
+      firstCorrelatedCaseId: () => undefined,
+    },
+    '../components/Pagination': componentStub('Pagination'),
+  }, driver).RiskEnforcementPage;
+
+  driver.render(page).effects[0]();
+  await settle();
+  const tree = driver.render(page).element;
+
+  const rowText = (bindingId) => {
+    const row = collectElements(tree, (node) => node.type === 'tr' && node.props?.key === bindingId)[0];
+    assert.ok(row, `binding row ${bindingId} must render`);
+    return collectText(row).join(' ');
+  };
+
+  assert.match(rowText('multi-source'), /\/home\/user\/\.env, \/home\/user\/\.ssh\/id_rsa/);
+  assert.doesNotMatch(rowText('multi-source'), /\/home\/user\/\.env, \/home\/user\/\.ssh\/id_rsa, \/home\/user\/\.env/);
+  assert.match(rowText('multi-block'), /\/etc\/shadow, \/tmp\/secret\.key/);
+  assert.match(rowText('no-files'), /—/);
+});
