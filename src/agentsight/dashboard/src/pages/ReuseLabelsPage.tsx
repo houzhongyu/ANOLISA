@@ -443,9 +443,13 @@ export const ReuseLabelsPage: React.FC = () => {
    * place, or the rows a model has already seen — without ticking boxes one by
    * one. Re-selecting the same criterion clears it, so the control toggles.
    */
-  const selectBy = (mode: 'all' | 'unknown' | 'judged' | 'none') => {
-    setSelectMode(mode === 'none' ? '' : mode);
+  const selectBy = (mode: '' | 'all' | 'unknown' | 'judged' | 'none') => {
+    if (mode === '') {
+      setSelectMode('');
+      return;
+    }
     if (mode === 'none') {
+      setSelectMode('');
       setSelected(new Set());
       return;
     }
@@ -454,12 +458,14 @@ export const ReuseLabelsPage: React.FC = () => {
         .filter((row) => {
           if (mode === 'all') return true;
           if (mode === 'unknown') return row.effective_label === 'unknown' && !row.human_backed;
-          return Boolean(row.llm_label);
+          if (mode === 'judged') return Boolean(row.llm_label);
+          return false;
         })
         .map((row) => row.session_id),
     );
     // Toggle off only when this criterion's rows are the current selection:
     // a hand-picked selection of the same size is a different selection.
+    setSelectMode(sameMembers(selected, ids) || ids.size === 0 ? '' : mode);
     setSelected((current) => (sameMembers(current, ids) ? new Set() : ids));
   };
 
@@ -646,7 +652,7 @@ export const ReuseLabelsPage: React.FC = () => {
           </button>
           <select
             value={selectMode}
-            onChange={(e) => selectBy(e.target.value as 'all' | 'unknown' | 'judged' | 'none')}
+            onChange={(e) => selectBy(e.target.value as '' | 'all' | 'unknown' | 'judged' | 'none')}
             className="rounded border border-gray-300 px-2 py-1 text-xs text-gray-700"
             title={t('reuse.selectByHint')}
           >

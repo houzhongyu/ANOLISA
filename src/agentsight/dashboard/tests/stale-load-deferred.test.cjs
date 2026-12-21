@@ -577,6 +577,42 @@ test('reuse onRejudge drops stale refresh if filter changed and new load already
   assert.deepEqual(driver.slots[0].value, [rejudgedGood]);
 });
 
+test('reuse selectBy placeholder preserves selection and toggle-off resets dropdown state', async () => {
+  const { driver, page } = await renderReuseReview('unknown', 'unconfirmed');
+  const selectDropdown = () => {
+    const tree = driver.render(page).element;
+    const select = findElement(
+      tree,
+      (node) => node.type === 'select' && node.props?.title === 'reuse.selectByHint',
+    );
+    assert.ok(select, 'selectBy dropdown must be visible');
+    return select;
+  };
+
+  // Pick "all", then re-select the empty placeholder option: selection must
+  // stay intact instead of falling through to the "judged" filter.
+  selectDropdown().props.onChange({ target: { value: 'all' } });
+  assert.deepEqual([...driver.slots[3].value], ['target', 'other']);
+  assert.equal(selectDropdown().props.value, 'all');
+
+  selectDropdown().props.onChange({ target: { value: '' } });
+  assert.deepEqual([...driver.slots[3].value], ['target', 'other']);
+  assert.equal(selectDropdown().props.value, '');
+
+  // Picking "unknown" when the exact unknown set is already selected toggles
+  // selection off and resets the dropdown back to the placeholder.
+  selectDropdown().props.onChange({ target: { value: 'unknown' } });
+  assert.equal(driver.slots[3].value.size, 0);
+  assert.equal(selectDropdown().props.value, '');
+
+  // Picking "judged" when no row has an llm_label leaves selection empty and
+  // does not leave the dropdown stuck claiming "judged" is selected.
+  driver.slots[3].setter(new Set(['target']));
+  selectDropdown().props.onChange({ target: { value: 'judged' } });
+  assert.equal(driver.slots[3].value.size, 0);
+  assert.equal(selectDropdown().props.value, '');
+});
+
 // Mirrors the shared helper's contract: the evidence link may only name a case
 // belonging to a visible (agent-filtered) violation row. The real derivation is
 // covered against the compiled module in apiClient-regression.
