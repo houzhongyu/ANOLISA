@@ -109,10 +109,32 @@ const PROVIDERS: Provider[] = [
 
 //  Detect provider from base_url 
 
+function parseHttpEndpoint(raw: string): { origin: string; pathname: string } | null {
+  const match = raw.trim().match(/^(https?):\/\/([a-z0-9.-]+)(?::(\d+))?(\/[^?#]*)?$/i);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase();
+  const host = match[2].toLowerCase();
+  const port = match[3] ?? '';
+  const defaultPort = scheme === 'https' ? '443' : '80';
+  const normalizedPort = port && port !== defaultPort ? `:${port}` : '';
+  const rawPath = match[4] ?? '/';
+  if (rawPath.split('/').includes('..')) return null;
+  const pathname = rawPath.replace(/\/+$/, '') || '/';
+  return { origin: `${scheme}://${host}${normalizedPort}`, pathname };
+}
+
 function detectProvider(baseUrl: string): string {
+  const candidate = parseHttpEndpoint(baseUrl);
+  if (!candidate) return 'custom';
   for (const p of PROVIDERS) {
     if (p.id === 'custom') continue;
-    if (baseUrl.startsWith(p.base_url.replace(/\/v\d+$/, ''))) {
+    const preset = parseHttpEndpoint(p.base_url.replace(/\/v\d+$/, ''));
+    if (!preset || candidate.origin !== preset.origin) continue;
+    if (
+      preset.pathname === '/' ||
+      candidate.pathname === preset.pathname ||
+      candidate.pathname.startsWith(`${preset.pathname}/`)
+    ) {
       return p.id;
     }
   }

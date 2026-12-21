@@ -67,12 +67,16 @@ async function configForm(config, saveConfig) {
     }
   }
   const selects = () => nodes(render(), (node) => node.type === 'select');
+  const baseUrlInput = () => nodes(render(), (node) => node.type === 'input'
+    && node.props.placeholder === 'https://your-api-endpoint/v1')[0];
   const modelInput = () => nodes(render(), (node) => node.type === 'input'
     && ['opt.llm.model.placeholder', 'opt.llm.model.customPlaceholder'].includes(node.props.placeholder))[0];
   const keyInputs = () => nodes(render(), (node) => node.type === 'input'
     && node.props.autoComplete === 'off');
   await flush();
   return {
+    selectedProvider: () => selects()[0]?.props.value,
+    baseUrlEditable: () => Boolean(baseUrlInput()),
     model: () => modelInput()?.props.value,
     input(value) { modelInput().props.onChange({ target: { value } }); },
     apiKey(value) { keyInputs()[0].props.onChange({ target: { value } }); },
@@ -243,3 +247,32 @@ test('loading a saved preset provider with an empty model keeps the empty custom
   assert.equal(form.model(), '');
   assert.equal((await form.save()).model, '');
 });
+
+for (const baseUrl of [
+  'https://api.openai.com.proxy.internal/v1',
+  'https://api.deepseek.com.cn/v1',
+  'https://api.openai.com:8443/v1',
+  'https://api.openai.com@evil.example/v1',
+  'https://open.bigmodel.cn/api/paas-v2/v4',
+  'https://dashscope.aliyuncs.com/compatible-mode-beta/v1',
+]) {
+  test(`proxy or sibling endpoint stays custom and editable: ${baseUrl}`, async () => {
+    const form = await configForm({ base_url: baseUrl, model: 'custom-model' });
+    assert.equal(form.selectedProvider(), 'custom');
+    assert.equal(form.baseUrlEditable(), true);
+    assert.equal((await form.save()).base_url, baseUrl);
+  });
+}
+
+for (const [baseUrl, expectedProvider] of [
+  ['https://api.openai.com/v1', 'openai'],
+  ['https://api.openai.com:443/v1/', 'openai'],
+  ['https://open.bigmodel.cn/api/paas/v4', 'zhipu'],
+  ['https://dashscope.aliyuncs.com/compatible-mode/v1', 'dashscope'],
+]) {
+  test(`exact preset origin and path prefix detects ${expectedProvider}: ${baseUrl}`, async () => {
+    const form = await configForm({ base_url: baseUrl, model: 'custom-model' });
+    assert.equal(form.selectedProvider(), expectedProvider);
+    assert.equal(form.baseUrlEditable(), false);
+  });
+}
