@@ -195,9 +195,14 @@ def summarize(directory: Path, source: dict[str, Any]) -> dict[str, Any]:
             invalid_counters.add(key)
     counter_samples = {"eviction_count": evictions, **drop_samples}
     metrics = directory / "metrics.csv"
+    metrics_invalid = False
     if metrics.exists():
-        with metrics.open(newline="") as handle:
-            rows = list(csv.DictReader(handle))
+        try:
+            with metrics.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        except (OSError, UnicodeError, csv.Error):
+            metrics_invalid = True
+        else:
             for row in rows:
                 alive.append(row.get("process_alive") == "1")
                 for key, values in counter_samples.items():
@@ -228,6 +233,8 @@ def summarize(directory: Path, source: dict[str, Any]) -> dict[str, Any]:
     resource_error = None
     if not window_valid:
         resource_error = "missing or invalid load measurement window"
+    elif metrics_invalid:
+        resource_error = "unreadable or malformed metrics.csv"
     elif invalid_counters:
         resource_error = "invalid internal counter samples: " + ", ".join(sorted(invalid_counters))
     elif not resources["rss_samples_valid"] or not resources["cpu_samples_valid"]:
@@ -550,7 +557,7 @@ def report(output: Path, sources: dict[str, dict[str, Any]]) -> bool:
                 lines.append(f"{label} connection evictions: {run['connection_evictions']:.0f}")
     lines.append(f"Result: {'VALID' if valid else 'INVALID; do not infer a resource improvement'}")
     if error_file.exists():
-        lines.append(f"Error: {error_file.read_text(errors='replace').strip()}")
+        lines.append(f"Error: {error_file.read_text(encoding='utf-8', errors='replace').strip()}")
     for label, run in runs.items():
         if run["error"]:
             lines.append(f"{label} error: {run['error']}")
@@ -558,10 +565,12 @@ def report(output: Path, sources: dict[str, dict[str, Any]]) -> bool:
                 for name in ("trace.log", "runner.log", "worker.log"):
                     log = output / label / name
                     if name in run["error"] and log.exists():
-                        lines.extend(log.read_text(errors="replace").splitlines()[-4:])
+                        lines.extend(
+                            log.read_text(encoding="utf-8", errors="replace").splitlines()[-4:]
+                        )
     lines.append(f"Artifacts: {output}")
     text = "\n".join(lines) + "\n"
-    (output / "resource-report.txt").write_text(text)
+    (output / "resource-report.txt").write_text(text, encoding="utf-8")
     (output / "resource-summary.json").write_text(
         json.dumps(
             {
@@ -576,7 +585,8 @@ def report(output: Path, sources: dict[str, dict[str, Any]]) -> bool:
             },
             indent=2,
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     print(text, end="", flush=True)
     return valid
