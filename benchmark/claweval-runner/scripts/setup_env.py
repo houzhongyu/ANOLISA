@@ -818,7 +818,7 @@ def _download_fixtures_archive() -> bool:
 
 
 _FIXTURE_DOWNLOAD_SCRIPT = '''\
-import os, sys
+import os, re, sys
 import httpx
 from pathlib import Path
 
@@ -827,50 +827,112 @@ archive = Path({archive!r})
 hf_dataset = {hf_dataset!r}
 
 part = archive.with_suffix(archive.suffix + ".part")
-resume_from = part.stat().st_size if part.exists() else 0
 
-headers = {{}}
+def _parse_int(value):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
 token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-if token:
-    headers["Authorization"] = f"Bearer {{token}}"
-if resume_from:
-    headers["Range"] = f"bytes={{resume_from}}-"
-    print(f"  Resuming download from {{resume_from / 1e6:.1f}} MB...", flush=True)
-else:
-    print(f"  Downloading fixtures archive (~2.7 GB) from {{hf_dataset}}...", flush=True)
 
-mode = "ab" if resume_from else "wb"
-try:
-    with httpx.stream("GET", url, headers=headers,
-                      follow_redirects=True, timeout=60.0) as resp:
-        if resp.status_code == 416:
-            pass  # .part is already complete
-        elif resp.status_code not in (200, 206):
-            print(f"  \\u274c download failed: HTTP {{resp.status_code}}", flush=True)
-            print(f"     URL: {{url}}", flush=True)
-            if resp.status_code in (401, 403):
-                print("     Hint: the dataset may be gated \\u2014 set HF_TOKEN and "
-                      f"accept the terms at "
-                      f"https://huggingface.co/datasets/{{hf_dataset}}", flush=True)
-            sys.exit(1)
+for attempt in range(2):
+    resume_from = part.stat().st_size if part.exists() else 0
+    headers = {{}}
+    if token:
+        headers["Authorization"] = f"Bearer {{token}}"
+    if resume_from:
+        headers["Range"] = f"bytes={{resume_from}}-"
+        print(f"  Resuming download from {{resume_from / 1e6:.1f}} MB...", flush=True)
+    else:
+        print(f"  Downloading fixtures archive (~2.7 GB) from {{hf_dataset}}...", flush=True)
 
-        total = int(resp.headers.get("content-length", 0)) + resume_from
-        downloaded = resume_from
-        next_mark = 5
-        with open(part, mode) as f:
-            for chunk in resp.iter_bytes(chunk_size=1 << 20):
-                f.write(chunk)
-                downloaded += len(chunk)
-                if total:
-                    pct = downloaded * 100 // total
-                    if pct >= next_mark:
-                        print(f"    {{pct:3d}}%  ({{downloaded / 1e9:.2f}}/"
-                              f"{{total / 1e9:.2f}} GB)", flush=True)
-                        next_mark = pct - (pct % 5) + 5
-except httpx.HTTPError as e:
-    print(f"  \\u274c download error: {{e}}", flush=True)
-    print("     Partial file kept for resume; re-run to continue.", flush=True)
-    sys.exit(1)
+    try:
+        with httpx.stream("GET", url, headers=headers,
+                          follow_redirects=True, timeout=60.0) as resp:
+            if resp.status_code == 416:
+                content_range = resp.headers.get("content-range", "")
+                match = re.fullmatch(r"\\s*bytes\\s+\\*/(\\d+)\\s*", content_range, re.IGNORECASE)
+                remote_size = int(match.group(1)) if match else None
+                if resume_from > 0 and remote_size == resume_from:
+                    break  # .part already matches remote complete length
+                if attempt == 0 and resume_from > 0:
+                    print("  Stale partial download (HTTP 416); restarting from byte 0...", flush=True)
+                    part.unlink(missing_ok=True)
+                    continue
+                print("  \\u274c download failed: HTTP 416 (stale or invalid range)", flush=True)
+                print(f"     URL: {{url}}", flush=True)
+                part.unlink(missing_ok=True)
+                sys.exit(1)
+
+            if resp.status_code == 200:
+                if resume_from > 0:
+                    print("  Server ignored Range header (HTTP 200); restarting from byte 0...", flush=True)
+                mode = "wb"
+                downloaded = 0
+                content_length = _parse_int(resp.headers.get("content-length"))
+                total = content_length or 0
+            elif resp.status_code == 206:
+                if resume_from <= 0:
+                    print("  \\u274c download failed: unexpected HTTP 206 without Range request", flush=True)
+                    sys.exit(1)
+                content_range = resp.headers.get("content-range", "")
+                range_match = re.fullmatch(
+                    r"\\s*bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)\\s*", content_range, re.IGNORECASE
+                )
+                if range_match and int(range_match.group(1)) != resume_from:
+                    if attempt == 0:
+                        print("  Mismatched Content-Range offset; restarting from byte 0...", flush=True)
+                        part.unlink(missing_ok=True)
+                        continue
+                    print(f"  \\u274c download failed: mismatched Content-Range {{content_range!r}}", flush=True)
+                    sys.exit(1)
+                mode = "ab"
+                downloaded = resume_from
+                content_length = _parse_int(resp.headers.get("content-length"))
+                if range_match and range_match.group(3) != "*":
+                    total = int(range_match.group(3))
+                else:
+                    total = (content_length + resume_from) if content_length is not None else 0
+            else:
+                print(f"  \\u274c download failed: HTTP {{resp.status_code}}", flush=True)
+                print(f"     URL: {{url}}", flush=True)
+                if resp.status_code in (401, 403):
+                    print("     Hint: the dataset may be gated \\u2014 set HF_TOKEN and "
+                          f"accept the terms at "
+                          f"https://huggingface.co/datasets/{{hf_dataset}}", flush=True)
+                sys.exit(1)
+
+            next_mark = 5
+            bytes_written = 0
+            with open(part, mode) as f:
+                for chunk in resp.iter_bytes(chunk_size=1 << 20):
+                    f.write(chunk)
+                    bytes_written += len(chunk)
+                    downloaded += len(chunk)
+                    if total:
+                        pct = downloaded * 100 // total
+                        if pct >= next_mark:
+                            print(f"    {{pct:3d}}%  ({{downloaded / 1e9:.2f}}/"
+                                  f"{{total / 1e9:.2f}} GB)", flush=True)
+                            next_mark = pct - (pct % 5) + 5
+            if (
+                content_length is not None
+                and not resp.headers.get("content-encoding")
+                and bytes_written < content_length
+            ):
+                print(
+                    f"  \\u274c download truncated: received {{bytes_written}} of {{content_length}} bytes",
+                    flush=True,
+                )
+                print("     Partial file kept for resume; re-run to continue.", flush=True)
+                sys.exit(1)
+            break
+    except httpx.HTTPError as e:
+        print(f"  \\u274c download error: {{e}}", flush=True)
+        print("     Partial file kept for resume; re-run to continue.", flush=True)
+        sys.exit(1)
 
 part.replace(archive)
 print(f"  \\u2705 downloaded: {{archive}} "
