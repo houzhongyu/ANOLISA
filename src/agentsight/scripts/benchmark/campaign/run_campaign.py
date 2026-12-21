@@ -8,6 +8,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -253,12 +254,28 @@ def has_ebpf_privilege(binary: Path) -> bool:
         errors="replace",
         check=False,
     )
-    fields = result.stdout.lower().split()
-    capability_field = fields[-1] if fields else ""
-    if "=" not in capability_field:
+    if getattr(result, "returncode", 0) != 0:
         return False
-    names, flags = capability_field.rsplit("=", 1)
-    return {"cap_bpf", "cap_perfmon"} <= set(names.split(",")) and "e" in flags
+    binary_prefix = str(binary)
+    effective_caps: set[str] = set()
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line == binary_prefix:
+            tail = ""
+        elif line.startswith(binary_prefix) and line[len(binary_prefix)].isspace():
+            tail = line[len(binary_prefix) :].lstrip()
+        else:
+            parts = line.split(None, 1)
+            tail = parts[1].lstrip() if len(parts) > 1 else ""
+        if tail == "=" or tail.startswith("= "):
+            tail = tail[1:].lstrip()
+        for token in tail.lower().split():
+            match = re.fullmatch(r"([a-z0-9_,]+)[=+]([eip]+)", token)
+            if match and "e" in match.group(2):
+                effective_caps.update(match.group(1).split(","))
+    return {"cap_bpf", "cap_perfmon"} <= effective_caps
 
 
 def preflight_issues(

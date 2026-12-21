@@ -161,6 +161,52 @@ def test_ebpf_privilege_accepts_root_or_required_capabilities(
     assert run_campaign.has_ebpf_privilege(binary) is False
 
 
+@pytest.mark.parametrize(
+    ("stdout_template", "returncode", "expected"),
+    [
+        ("{binary} = cap_perfmon,cap_bpf+ep\n", 0, True),
+        ("{binary} cap_bpf,cap_perfmon=ep cap_net_admin=p\n", 0, True),
+        ("{binary} cap_bpf=eip cap_perfmon=ep\n", 0, True),
+        ("{binary} = cap_bpf+eip cap_perfmon+ep\n", 0, True),
+        ("{binary} cap_bpf=ep cap_perfmon=p\n", 0, False),
+        ("{binary} cap_perfmon,cap_bpf=ep\n", 1, False),
+    ],
+)
+def test_ebpf_privilege_handles_legacy_and_multiclause_getcap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout_template: str,
+    returncode: int,
+    expected: bool,
+) -> None:
+    binary = tmp_path / "dir with spaces" / "agentsight"
+    monkeypatch.setattr(run_campaign.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(run_campaign.shutil, "which", lambda _: "/usr/sbin/getcap")
+    monkeypatch.setattr(
+        run_campaign.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(
+            stdout=stdout_template.format(binary=binary),
+            returncode=returncode,
+        ),
+    )
+    assert run_campaign.has_ebpf_privilege(binary) is expected
+
+
+def test_ebpf_privilege_ignores_capability_tokens_in_binary_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = tmp_path / "agentsight cap_bpf,cap_perfmon=ep"
+    monkeypatch.setattr(run_campaign.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(run_campaign.shutil, "which", lambda _: "/usr/sbin/getcap")
+    monkeypatch.setattr(
+        run_campaign.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout=f"{binary}\n", returncode=0),
+    )
+    assert run_campaign.has_ebpf_privilege(binary) is False
+
+
 def test_preflight_accepts_formal_on_x86_and_enforces_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
