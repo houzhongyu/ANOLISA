@@ -230,3 +230,94 @@ def test_audit_campaign_rejects_boolean_capacity_bounds() -> None:
     )
     assert "baseline capacity lacks an adjacent failed QPS" in bool_fail_issues
     assert "baseline recovery overload rep 1 has drifted inputs" in bool_fail_issues
+
+
+def test_capacity_safety_limit_reflects_confirmed_boundary_when_probes_reach_max(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirmation finding a real ceiling clears safety_limit_reached even if probes hit max."""
+    data = campaign_data(tmp_path)
+    data["capacity"]["qps_start"] = 50
+    data["capacity"]["qps_resolution"] = 10
+    data["capacity"]["qps_safety_max"] = 100
+    data["capacity"]["confirm_repetitions"] = 3
+
+    def fake_once(*args: object, **kwargs: object) -> dict[str, Any]:
+        del kwargs
+        label = str(args[4])
+        qps = int(args[5])
+        if label.startswith(("pretest-", "search-")):
+            verdict = "PASS"
+        else:
+            verdict = "PASS" if qps <= 90 else "FAIL"
+        return {"evaluation": {"verdict": verdict}}
+
+    monkeypatch.setattr(campaign, "run_once", fake_once)
+    result = campaign.capacity(data, tmp_path / "results", "baseline", os.getpid())
+
+    assert result["located_first_failed_qps"] is None
+    assert result["maximum_sustainable_qps"] == 90
+    assert result["first_failed_qps"] == 100
+    assert result["boundary_confirmed"] is True
+    assert result["safety_limit_reached"] is False
+
+    campaign_obj, items, capacities, recovery, faults, regression = (
+        complete_formal_evidence(3)
+    )
+    campaign_obj["capacity"]["qps_resolution"] = 10
+    campaign_obj["capacity"]["qps_safety_max"] = 100
+    campaign_obj["matrix"]["qps"] = [20, 40, 60, 80, 90]
+    for version in campaign_evidence.VERSIONS:
+        capacities[version] = dict(result, version=version)
+    updated_items = []
+    for path, run in items:
+        updated = dict(run)
+        if updated["scenario"] == "matrix":
+            qps_map = {100: 20, 200: 40, 300: 60, 400: 80, 500: 90}
+            updated["qps"] = qps_map[updated["qps"]]
+            updated["label"] = f"qps-{updated['qps']}"
+        elif updated["scenario"] == "soak":
+            updated["qps"] = 70
+            updated["label"] = "qps-70"
+        elif updated["scenario"] == "recovery":
+            updated["qps"] = 100 if updated["label"] == "overload" else 70
+        elif updated["scenario"] == "fault":
+            updated["qps"] = 70
+        updated_items.append((path, updated))
+
+    assert (
+        campaign_evidence.audit_campaign(
+            campaign_obj, updated_items, capacities, recovery, faults, regression
+        )
+        == []
+    )
+
+
+def test_capacity_safety_limit_set_when_confirmation_passes_safety_max(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Transient probe failure at safety_max still sets safety_limit_reached if confirmation passes."""
+    data = campaign_data(tmp_path)
+    data["capacity"]["qps_start"] = 50
+    data["capacity"]["qps_resolution"] = 10
+    data["capacity"]["qps_safety_max"] = 100
+    data["capacity"]["confirm_repetitions"] = 3
+
+    def fake_once(*args: object, **kwargs: object) -> dict[str, Any]:
+        del kwargs
+        label = str(args[4])
+        qps = int(args[5])
+        if label.startswith(("pretest-", "search-")):
+            verdict = "FAIL" if qps >= 100 else "PASS"
+        else:
+            verdict = "PASS"
+        return {"evaluation": {"verdict": verdict}}
+
+    monkeypatch.setattr(campaign, "run_once", fake_once)
+    result = campaign.capacity(data, tmp_path / "results", "baseline", os.getpid())
+
+    assert result["located_first_failed_qps"] == 100
+    assert result["confirmed_lower_bound_qps"] == 100
+    assert result["first_failed_qps"] is None
+    assert result["boundary_confirmed"] is False
+    assert result["safety_limit_reached"] is True

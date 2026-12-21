@@ -607,6 +607,11 @@ def capacity(
         and adjacent_failure == confirmed_lower_bound + settings["qps_resolution"]
     )
     maximum = confirmed_lower_bound if boundary_confirmed else None
+    safety_limit_reached = (
+        confirmed_lower_bound is not None
+        and confirmed_lower_bound >= safety_max
+        and adjacent_failure is None
+    )
     report = {
         "version": version,
         "search_method": "automatic-pretest-80pct-binary",
@@ -626,7 +631,7 @@ def capacity(
         "confirmed_lower_bound_qps": confirmed_lower_bound,
         "first_failed_qps": adjacent_failure,
         "located_first_failed_qps": first_fail,
-        "safety_limit_reached": first_fail is None,
+        "safety_limit_reached": safety_limit_reached,
         "boundary_confirmed": boundary_confirmed,
         "probes": probes,
         "confirmation": confirmation,
