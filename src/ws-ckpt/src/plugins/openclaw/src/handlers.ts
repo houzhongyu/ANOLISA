@@ -559,7 +559,7 @@ export async function handleConfig(
     }
 
     if (key === "workspace") {
-      if (!value) {
+      if (!value || value.trim().length === 0) {
         return { text: "workspace requires a path or registered workspace ID", isError: true };
       }
       if (/[\n\r]/.test(value)) {
@@ -567,6 +567,9 @@ export async function handleConfig(
         // break would install everything after it as an independent cron
         // entry (see cron.ts buildCronLine).
         return { text: "workspace must be a single-line path or registered workspace ID", isError: true };
+      }
+      if (/[\x00-\x1f\x7f]/.test(value)) {
+        return { text: "workspace must not contain control characters", isError: true };
       }
       if (workspaceUpdateInProgress || pluginState.workspaceSetup) {
         return { text: WORKSPACE_UPDATE_BUSY, isError: true };

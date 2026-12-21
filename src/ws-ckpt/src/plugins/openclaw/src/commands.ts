@@ -262,7 +262,11 @@ export class CommandExecutor {
    */
   public async status(workspace?: string, format?: "json"): Promise<CommandOutput> {
     const args = ["status"];
-    if (workspace) {
+    if (workspace !== undefined) {
+      const invalid = validateWorkspaceSelector(workspace);
+      if (invalid) {
+        return { exitCode: 1, stdout: "", stderr: invalid };
+      }
       pushOption(args, "--workspace", workspace);
     }
     if (format) {
@@ -273,6 +277,10 @@ export class CommandExecutor {
 
   /** Resolve a bare workspace selector using the daemon's registered path. */
   public async resolveWorkspacePath(workspace: string): Promise<string> {
+    const invalid = validateWorkspaceSelector(workspace);
+    if (invalid) {
+      throw new Error(`Cannot resolve workspace ${JSON.stringify(workspace)}: ${invalid}. Check daemon status or use the registered absolute path.`);
+    }
     // Mirror the CLI's ID-or-path distinction; a local directory with the
     // same name must not override the daemon's ID lookup. Dot entries are paths.
     if (isWorkspacePathSelector(workspace)) return workspace;
@@ -385,6 +393,16 @@ export class CommandExecutor {
     }
   }
 
+}
+
+export function validateWorkspaceSelector(workspace: string): string | null {
+  if (workspace.trim().length === 0) {
+    return "workspace selector must not be empty or whitespace";
+  }
+  if (/[\x00-\x1f\x7f]/.test(workspace)) {
+    return "workspace selector must not contain control characters";
+  }
+  return null;
 }
 
 export function isWorkspacePathSelector(workspace: string): boolean {

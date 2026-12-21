@@ -6,7 +6,7 @@
  * {@link CommandExecutor} and maintaining a local {@link SnapshotStore} cache.
  */
 
-import { CommandExecutor, extractTiming, isWorkspacePathSelector } from "./commands.js";
+import { CommandExecutor, extractTiming, isWorkspacePathSelector, validateWorkspaceSelector } from "./commands.js";
 import { SnapshotStore, sortNewestFirst } from "./snapshot-store.js";
 import type {
   CheckpointResult,
@@ -452,6 +452,14 @@ export class BtrfsManager {
   // -----------------------------------------------------------------------
 
   private async setupWorkspace(workspacePath: string, checkStatus: boolean): Promise<boolean> {
+    const invalid = validateWorkspaceSelector(workspacePath);
+    if (invalid) {
+      console.error(
+        `[ws-ckpt] Invalid workspace selector (${JSON.stringify(workspacePath)}): ${invalid}`,
+      );
+      this.retireWorkspaceBinding(null);
+      return false;
+    }
     if (this.targetWorkspacePath !== workspacePath) {
       // Retire the previous binding before the first await so in-flight
       // operations cannot continue using the old workspace or leak its cache.
