@@ -94,6 +94,12 @@ class TransportValidationTests(unittest.TestCase):
             "space": {"url": "https://example .com/sse"},
             "control": {"httpUrl": "https://example.com/\npath"},
             "bad_var_port": {"httpUrl": "http://$HOST:bad/mcp"},
+            "leading_var_bad_port": {"httpUrl": "$HOST:bad/mcp"},
+            "leading_var_port_range": {"url": "${HOST}:99999/sse"},
+            "leading_var_space": {"httpUrl": "$BASE_URL with spaces/mcp"},
+            "leading_var_backslash": {"url": "${URL}\\evil/sse"},
+            "leading_scheme_bad_port": {"httpUrl": "$SCHEME://example.com:bad/mcp"},
+            "leading_scheme_no_host": {"url": "${SCHEME}:///sse"},
             "invalid_var": {"url": "$"},
         }
         check = self.run_check(servers)
@@ -125,6 +131,8 @@ class TransportValidationTests(unittest.TestCase):
             "remote": {"httpUrl": "HTTPS://example.com/path?q=1%202"},
             "base": {"url": "$BASE_URL/sse"},
             "braced": {"url": "${EVENTS_URL}"},
+            "scheme_var": {"httpUrl": "$SCHEME://${HOST}:$PORT/mcp"},
+            "base_with_port": {"httpUrl": "${BASE_URL}:8443/mcp"},
             "bind": {"httpUrl": "http://[${IPV6}]:${PORT}/mcp"},
             "template": {"httpUrl": "https://${HOST}:$PORT/mcp"},
         }

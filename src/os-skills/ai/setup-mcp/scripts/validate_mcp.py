@@ -492,12 +492,16 @@ def _valid_remote_address(value: str) -> bool:
         return False
 
     # Copilot Shell expands $VAR and ${VAR} at runtime. A variable can
-    # supply the entire URL. Use stand-ins for host and port variables so
-    # a placeholder in a query cannot hide a malformed literal address.
+    # supply the scheme or the entire base URL. Substitute leading and
+    # embedded placeholders with valid stand-ins so trailing malformed
+    # ports, hosts, whitespace, or backslashes are still rejected.
     value = value.strip()
     variable = r"\$(?:\w+|\{[^}]+\})"
-    if re.match(variable, value):
-        return True
+    leading = re.match(variable, value)
+    if leading:
+        rest = value[leading.end() :]
+        standin = "https" if rest.startswith("://") else "https://example.invalid"
+        value = standin + rest
     value = re.sub(r"\[" + variable + r"\]", "[::1]", value)
     value = re.sub(variable, "1", value)
 
