@@ -333,6 +333,25 @@ class CrawlDocsDefaultOutputDirTests(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
+    def test_unreadable_or_enametoolong_paths_fail_closed_across_python_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            oversized = root / ("a" * 300) / "skills" / "anolisa-guide" / "reference"
+            self.assertTrue(self.crawl_docs._has_symlink_component(oversized, stop_at=root))
+            self.assertFalse(self.crawl_docs._can_write_or_create_dir(oversized, stop_at=root))
+
+            if os.name == "posix" and (not hasattr(os, "geteuid") or os.geteuid() != 0):
+                locked = root / "locked-cache"
+                nested = locked / ".cache" / "anolisa" / "skills" / "anolisa-guide" / "reference"
+                nested.mkdir(parents=True)
+                locked.chmod(0o000)
+                try:
+                    self.assertTrue(self.crawl_docs._has_symlink_component(nested, stop_at=root))
+                    self.assertFalse(self.crawl_docs._can_write_or_create_dir(nested, stop_at=root))
+                    self.assertFalse(self.crawl_docs._can_write_or_create_dir(locked / "plain" / "dir"))
+                finally:
+                    locked.chmod(0o700)
+
 
 if __name__ == "__main__":
     unittest.main()

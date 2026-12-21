@@ -4,6 +4,7 @@ ANOLISA 文档爬取脚本
 使用 markdownify 将 HTML 转换为标准 Markdown 格式
 """
 import copy
+import errno
 import json
 import os
 import re
@@ -719,7 +720,7 @@ def crawl_all_docs(reference_dir):
     return summary
 
 def _has_symlink_component(path: Path, stop_at: Optional[Path] = None) -> bool:
-    """Return True if path or any managed ancestor below stop_at is a symlink."""
+    """Return True if path or any managed ancestor below stop_at is a symlink or unreadable."""
     candidate = path
     while True:
         if stop_at is not None and candidate == stop_at:
@@ -727,7 +728,14 @@ def _has_symlink_component(path: Path, stop_at: Optional[Path] = None) -> bool:
         try:
             if candidate.is_symlink():
                 return True
-        except OSError:
+            st = candidate.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            st = None
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.ENOTDIR):
+                return True
+            st = None
+        if st is not None and stat.S_ISLNK(st.st_mode):
             return True
         parent = candidate.parent
         if parent == candidate:
@@ -745,14 +753,20 @@ def _can_write_or_create_dir(path: Path, stop_at: Optional[Path] = None) -> bool
     while True:
         try:
             is_link = candidate.is_symlink()
-            exists = candidate.exists()
-        except OSError:
+            st = candidate.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            st = None
+            is_link = False
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.ENOTDIR):
+                return False
+            st = None
+            is_link = False
+        if is_link or (st is not None and stat.S_ISLNK(st.st_mode)):
             return False
-        if is_link:
-            return False
-        if exists:
+        if st is not None:
             try:
-                return candidate.is_dir() and os.access(candidate, os.W_OK)
+                return stat.S_ISDIR(st.st_mode) and os.access(candidate, os.W_OK)
             except OSError:
                 return False
         parent = candidate.parent

@@ -21,7 +21,9 @@ check_docs.py - ANOLISA 文档时效性检查和选择脚本
 from __future__ import annotations
 
 import argparse
+import errno
 import os
+import stat
 import sys
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -155,8 +157,15 @@ def _inspect_cache_symlink_path(cache_dir: Path, base_dir: Path) -> Tuple[bool, 
         try:
             if path.is_symlink():
                 return True, None
+            st = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
         except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                continue
             return True, exc
+        if stat.S_ISLNK(st.st_mode):
+            return True, None
     return False, None
 
 
