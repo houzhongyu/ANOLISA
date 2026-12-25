@@ -259,6 +259,51 @@ class TestInstallOpenclawWrapper(unittest.TestCase):
             "https://coding.dashscope.aliyuncs.com/apps/anthropic",
         )
 
+    def test_leading_dash_apikey_and_provider_values_are_attached(self) -> None:
+        cases = [
+            (
+                ["--apikey=-key-fixture", "--provider=-custom", "--help"],
+                ["--api-key=-key-fixture", "--provider-id=-custom", "--help"],
+            ),
+            (
+                ["--apikey", "-key-fixture", "--provider", "-custom", "--help"],
+                ["--api-key=-key-fixture", "--provider-id=-custom", "--help"],
+            ),
+            (
+                ["--apikey", "--", "--provider", "-h"],
+                ["--api-key=--", "--provider-id=-h"],
+            ),
+        ]
+        for raw_args, expected_tail in cases:
+            with self.subTest(raw_args=raw_args):
+                proc, captured = self._run_with_stub_python(raw_args)
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertIsNotNone(captured)
+                self.assertEqual(captured[1:], expected_tail)
+
+    def test_real_python_accepts_leading_dash_apikey_and_provider(self) -> None:
+        for argv in (
+            ["--apikey=-key-fixture", "--provider=-custom", "--help"],
+            ["--apikey", "-key-fixture", "--provider", "-custom", "--help"],
+            ["--provider=-custom", "--help"],
+        ):
+            with self.subTest(argv=argv):
+                proc = subprocess.run(
+                    [self.bash, str(WRAPPER_SH), *argv],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertIn("--billing", proc.stdout)
+
+        config = self._run_real_wrapper("-custom", "-key-fixture")
+        providers = config["models"]["providers"]
+        self.assertIn("-custom", providers)
+        self.assertEqual(providers["-custom"]["apiKey"], "-key-fixture")
+
 
 class TestInstallOpenclawWrapperMissingValueMessages(unittest.TestCase):
     """A missing --apikey/--provider value prints the same clean message as --flag=."""
