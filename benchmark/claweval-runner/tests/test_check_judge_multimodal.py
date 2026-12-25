@@ -171,3 +171,70 @@ class TestCliFlagValidation:
                 cjm.main(["--config", "~/judge configs/vl config.yaml"])
         assert exc.value.code == 0
         assert mock_probe.call_args.args == ("qwen-vl-home", "https://home/v1", "sk-home")
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        ["bad value", "bad\tvalue", "bad\nvalue", "bad\x00value", "bad\u200bvalue"],
+    )
+    @pytest.mark.parametrize(
+        "cli_flag,yaml_key,env_name",
+        [
+            ("--model", "model_id", "JUDGE_MODEL_ID"),
+            ("--base-url", "base_url", "JUDGE_BASE_URL"),
+            ("--api-key", "api_key", "JUDGE_API_KEY"),
+        ],
+    )
+    def test_rejects_malformed_credentials_from_cli_yaml_and_env(
+        self, tmp_path, monkeypatch, capsys, bad_value, cli_flag, yaml_key, env_name
+    ):
+        import yaml
+
+        base_cli = {
+            "--model": "m1",
+            "--base-url": "https://a/v1",
+            "--api-key": "sk-ok",
+        }
+        base_cli[cli_flag] = bad_value
+        argv = []
+        for k, v in base_cli.items():
+            argv.extend([k, v])
+        with patch.object(cjm, "check_multimodal") as mock_probe:
+            with pytest.raises(SystemExit) as exc:
+                cjm.main(argv)
+        assert exc.value.code == 1
+        assert "[ERROR]" in capsys.readouterr().out
+        mock_probe.assert_not_called()
+
+        cfg_data = {"model_id": "m1", "base_url": "https://a/v1", "api_key": "sk-ok"}
+        cfg_data[yaml_key] = bad_value
+        cfg = tmp_path / "bad.yaml"
+        cfg.write_text(yaml.safe_dump({"judge": cfg_data}), encoding="utf-8")
+        with patch.object(cjm, "check_multimodal") as mock_probe:
+            with pytest.raises(SystemExit) as exc:
+                cjm.main(["--config", str(cfg)])
+        assert exc.value.code == 1
+        assert "[ERROR]" in capsys.readouterr().out
+        mock_probe.assert_not_called()
+
+        if "\x00" not in bad_value:
+            monkeypatch.setenv("JUDGE_MODEL_ID", "m1")
+            monkeypatch.setenv("JUDGE_BASE_URL", "https://a/v1")
+            monkeypatch.setenv("JUDGE_API_KEY", "sk-ok")
+            monkeypatch.setenv(env_name, bad_value)
+            with patch.object(cjm, "check_multimodal") as mock_probe:
+                with pytest.raises(SystemExit) as exc:
+                    cjm.main([])
+            assert exc.value.code == 1
+            assert "[ERROR]" in capsys.readouterr().out
+            mock_probe.assert_not_called()
+
+    def test_trims_edges_and_accepts_non_ascii_model_id(self):
+        with patch.object(cjm, "check_multimodal", return_value=True) as mock_probe:
+            with pytest.raises(SystemExit) as exc:
+                cjm.main([
+                    "--model", " 通义千问-vl ",
+                    "--base-url", " https://a/v1\t",
+                    "--api-key", "  sk-ok  ",
+                ])
+        assert exc.value.code == 0
+        assert mock_probe.call_args.args == ("通义千问-vl", "https://a/v1", "sk-ok")

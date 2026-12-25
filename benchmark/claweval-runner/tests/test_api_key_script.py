@@ -206,3 +206,55 @@ def test_main_config_expands_tilde_and_preserves_spaces(script_mod, tmp_path, mo
         rc = script_mod.main(["--config", "~/my configs/probe config.yaml"])
     assert rc == 0
     assert mock_test.call_args.args[0]["model_id"] == "m-home"
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    ["bad value", "bad\tvalue", "bad\nvalue", "bad\x00value", "bad\u200bvalue", "bad\u00a0value"],
+)
+@pytest.mark.parametrize("field", ["api_key", "base_url", "model_id"])
+def test_main_rejects_malformed_cli_and_yaml_credentials(
+    script_mod, tmp_path, capsys, bad_value, field
+):
+    values = {
+        "api_key": "sk-valid",
+        "base_url": "https://a/v1",
+        "model_id": "m1",
+    }
+    values[field] = bad_value
+    with patch.object(script_mod, "test_one") as mock_test:
+        rc = script_mod.main([
+            "--api-key", values["api_key"],
+            "--base-url", values["base_url"],
+            "--model-id", values["model_id"],
+        ])
+    assert rc == 2
+    assert "Error:" in capsys.readouterr().err
+    mock_test.assert_not_called()
+
+    import yaml
+
+    cfg = tmp_path / "bad.yaml"
+    cfg.write_text(yaml.safe_dump({"model": values}), encoding="utf-8")
+    with patch.object(script_mod, "test_one") as mock_test:
+        rc_yaml = script_mod.main(["--config", str(cfg)])
+    assert rc_yaml == 2
+    assert "Error:" in capsys.readouterr().err
+    mock_test.assert_not_called()
+
+
+def test_main_trims_edges_and_accepts_non_ascii_model_id(script_mod):
+    fake_result = {"ok": True, "error": "", "latency_ms": 1, "reply": "pong"}
+    with patch.object(script_mod, "test_one", return_value=fake_result) as mock_test:
+        rc = script_mod.main([
+            "--api-key", "  sk-valid  ",
+            "--base-url", "\thttps://a/v1\n",
+            "--model-id", " 通义千问-v1 ",
+        ])
+    assert rc == 0
+    assert mock_test.call_args.args[0] == {
+        "role": "cli",
+        "api_key": "sk-valid",
+        "base_url": "https://a/v1",
+        "model_id": "通义千问-v1",
+    }

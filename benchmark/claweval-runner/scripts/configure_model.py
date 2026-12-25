@@ -33,6 +33,7 @@ import os
 import stat
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
@@ -141,6 +142,51 @@ def _clean_optional_str(value: str | None) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _has_invalid_credential_chars(value: str) -> bool:
+    """Return True if *value* contains whitespace or Unicode control/format chars."""
+    return any(
+        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Zs")
+        for ch in value
+    )
+
+
+def _validate_credential_value(label: str, value: str) -> str:
+    """Trim *value* and reject internal whitespace or control/format characters."""
+    cleaned = value.strip()
+    if cleaned and _has_invalid_credential_chars(cleaned):
+        raise ConfigFileError(
+            f"{label} must not contain whitespace or control characters"
+        )
+    return cleaned
+
+
+def _resolve_cli_credential(
+    cli_flag: str,
+    cli_value: str | None,
+    env_name: str,
+    default: str,
+) -> str:
+    """Resolve CLI > env > default and reject malformed credential values."""
+    cleaned_cli = _clean_optional_str(cli_value)
+    if cleaned_cli:
+        return _validate_credential_value(cli_flag, cleaned_cli)
+    cleaned_env = _clean_optional_str(os.environ.get(env_name))
+    if cleaned_env:
+        return _validate_credential_value(env_name, cleaned_env)
+    return default
+
+
+def _validate_role_credentials(role_name: str, role: dict) -> dict:
+    """Return a copy of *role* with trimmed, validated credential fields."""
+    validated = dict(role)
+    for field in ("api_key", "base_url", "model_id"):
+        if field in validated and isinstance(validated[field], str):
+            validated[field] = _validate_credential_value(
+                f"{role_name}.{field}", validated[field]
+            )
+    return validated
+
+
 def _expand_path(path: str | Path) -> Path:
     raw = os.fspath(path)
     try:
@@ -230,6 +276,13 @@ def _updated_config_data(expanded_path: Path, model: dict, judge: dict,
     ``names`` lists every config name that shares this file; by default only
     the name of ``expanded_path`` decides whether to add ``user_agent_model``.
     """
+    model = _validate_role_credentials("model", model)
+    judge = _validate_role_credentials("judge", judge)
+    if user_agent_model:
+        user_agent_model = _validate_role_credentials(
+            "user_agent_model", user_agent_model
+        )
+
     config_names = set(names) or {expanded_path.name}
     data = load_yaml(expanded_path)
 
@@ -375,21 +428,24 @@ def run_interactive(config_dir: Path | str, api_key: str = None):
             if not api_key:
                 print("Error: API key is required", file=sys.stderr)
                 sys.exit(1)
+        api_key = _validate_credential_value("API key", api_key)
 
         # Ask if all roles use same API key
         print("\nUse same API key for all roles? [Y/n]: ", end="")
         same_key = input().strip().lower()
         use_same_key = same_key in ("", "y", "yes")
 
-        judge_api_key = (
+        judge_api_key = _validate_credential_value(
+            "Judge API key",
             api_key
             if use_same_key
-            else prompt_input("Judge API Key", default=api_key, hide_default=True)
+            else prompt_input("Judge API Key", default=api_key, hide_default=True),
         )
-        ua_api_key = (
+        ua_api_key = _validate_credential_value(
+            "User Agent API key",
             api_key
             if use_same_key
-            else prompt_input("User Agent API Key", default=api_key, hide_default=True)
+            else prompt_input("User Agent API Key", default=api_key, hide_default=True),
         )
 
         model_default = _clean_optional_str(os.environ.get("MODEL_ID")) or _DEFAULT_MODEL_ID
@@ -402,21 +458,24 @@ def run_interactive(config_dir: Path | str, api_key: str = None):
 
         # Model config with defaults
         print("\n-- Model (agent under test) --")
-        model_id = prompt_input("Model ID", model_default)
-        base_url = prompt_input("Base URL", base_url_default)
+        model_id = _validate_credential_value("Model ID", prompt_input("Model ID", model_default))
+        base_url = _validate_credential_value("Base URL", prompt_input("Base URL", base_url_default))
         model = {"api_key": api_key, "base_url": base_url, "model_id": model_id}
 
         # Judge config with defaults
         print("\n-- Judge --")
-        judge_model_id = prompt_input("Model ID", judge_default)
-        judge_base_url = prompt_input("Base URL", base_url_default)
+        judge_model_id = _validate_credential_value("Judge Model ID", prompt_input("Model ID", judge_default))
+        judge_base_url = _validate_credential_value("Judge Base URL", prompt_input("Base URL", base_url_default))
         judge = {"api_key": judge_api_key, "base_url": judge_base_url, "model_id": judge_model_id}
 
         # User agent config with defaults
         print("\n-- User Agent --")
-        ua_model_id = prompt_input("Model ID", model_default)
-        ua_base_url = prompt_input("Base URL", base_url_default)
+        ua_model_id = _validate_credential_value("User Agent Model ID", prompt_input("Model ID", model_default))
+        ua_base_url = _validate_credential_value("User Agent Base URL", prompt_input("Base URL", base_url_default))
         ua_model = {"api_key": ua_api_key, "base_url": ua_base_url, "model_id": ua_model_id}
+    except ConfigFileError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
     except (EOFError, KeyboardInterrupt):
         print("\nError: interactive input aborted", file=sys.stderr)
         sys.exit(1)
@@ -458,21 +517,23 @@ def run_cli(args):
         print("Error: --api-key is required in CLI mode", file=sys.stderr)
         sys.exit(1)
 
-    base_url = (
-        _clean_optional_str(args.base_url)
-        or _clean_optional_str(os.environ.get("MODEL_BASE_URL"))
-        or _DEFAULT_BASE_URL
-    )
-    model_id = (
-        _clean_optional_str(args.model_id)
-        or _clean_optional_str(os.environ.get("MODEL_ID"))
-        or _DEFAULT_MODEL_ID
-    )
-    judge_model_id = (
-        _clean_optional_str(args.judge_model_id)
-        or _clean_optional_str(os.environ.get("JUDGE_MODEL_ID"))
-        or _DEFAULT_JUDGE_MODEL_ID
-    )
+    try:
+        api_key = _validate_credential_value("--api-key", api_key)
+        base_url = _resolve_cli_credential(
+            "--base-url", args.base_url, "MODEL_BASE_URL", _DEFAULT_BASE_URL
+        )
+        model_id = _resolve_cli_credential(
+            "--model-id", args.model_id, "MODEL_ID", _DEFAULT_MODEL_ID
+        )
+        judge_model_id = _resolve_cli_credential(
+            "--judge-model-id",
+            args.judge_model_id,
+            "JUDGE_MODEL_ID",
+            _DEFAULT_JUDGE_MODEL_ID,
+        )
+    except ConfigFileError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     model = {
         "api_key": api_key,

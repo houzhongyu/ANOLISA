@@ -34,6 +34,7 @@ import argparse
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 # Phrases emitted by text-only models or image-stripping proxies that refuse
@@ -137,6 +138,14 @@ def check_multimodal(model: str, base_url: str, api_key: str,
     return True
 
 
+def _has_invalid_credential_chars(value: str) -> bool:
+    """Return True if *value* contains whitespace or Unicode control/format chars."""
+    return any(
+        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Zs")
+        for ch in value
+    )
+
+
 def _clean_yaml_str(field: str, value: object) -> str:
     if value is None:
         return ""
@@ -145,7 +154,13 @@ def _clean_yaml_str(field: str, value: object) -> str:
             f"[ERROR] Invalid 'judge.{field}' value: expected string, got {type(value).__name__}"
         )
         sys.exit(1)
-    return value.strip()
+    cleaned = value.strip()
+    if cleaned and _has_invalid_credential_chars(cleaned):
+        print(
+            f"[ERROR] Invalid 'judge.{field}' value: must not contain whitespace or control characters"
+        )
+        sys.exit(1)
+    return cleaned
 
 
 def _expand_config_path(config_path: str | Path) -> Path:
@@ -168,12 +183,24 @@ def _expand_config_path(config_path: str | Path) -> Path:
 
 
 def _validate_optional_cli_value(flag: str, value: str | None) -> str | None:
-    """Return trimmed *value* when explicitly passed, or exit 1 if blank."""
+    """Return trimmed *value* when explicitly passed, or exit 1 if blank/malformed."""
     if value is None:
         return None
     cleaned = value.strip()
     if not cleaned:
         print(f"[ERROR] {flag} must not be empty.")
+        sys.exit(1)
+    if _has_invalid_credential_chars(cleaned):
+        print(f"[ERROR] {flag} must not contain whitespace or control characters.")
+        sys.exit(1)
+    return cleaned
+
+
+def _read_env_credential(env_name: str) -> str:
+    """Read and validate one JUDGE_* environment variable."""
+    cleaned = os.environ.get(env_name, "").strip()
+    if cleaned and _has_invalid_credential_chars(cleaned):
+        print(f"[ERROR] {env_name} must not contain whitespace or control characters.")
         sys.exit(1)
     return cleaned
 
@@ -253,17 +280,17 @@ def main(argv: list[str] | None = None):
         model = (
             cli_model
             if cli_model is not None
-            else os.environ.get("JUDGE_MODEL_ID", "").strip()
+            else _read_env_credential("JUDGE_MODEL_ID")
         )
         base_url = (
             cli_base_url
             if cli_base_url is not None
-            else os.environ.get("JUDGE_BASE_URL", "").strip()
+            else _read_env_credential("JUDGE_BASE_URL")
         )
         api_key = (
             cli_api_key
             if cli_api_key is not None
-            else os.environ.get("JUDGE_API_KEY", "").strip()
+            else _read_env_credential("JUDGE_API_KEY")
         )
 
     if not model:

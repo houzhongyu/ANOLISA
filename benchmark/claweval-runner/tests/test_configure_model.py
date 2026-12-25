@@ -226,3 +226,79 @@ def test_yaml_aliases_keep_role_updates_independent(
     assert saved["user_agent_model"] == (
         original | updates["user_agent_model"] if configure_user_agent else original
     )
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    ["sk-bad key", "bad\tval", "bad\nval", "bad\u200bval", "bad\u00a0val"],
+)
+@pytest.mark.parametrize("flag", ["--api-key", "--base-url", "--model-id", "--judge-model-id"])
+def test_cli_rejects_malformed_credentials_without_modifying_configs(
+    tmp_path: Path, bad_value: str, flag: str
+) -> None:
+    cfg = tmp_path / "config.yaml"
+    original = "model:\n  api_key: sk-original\n"
+    cfg.write_text(original, encoding="utf-8")
+
+    args = {
+        "--api-key": "sk-good",
+        "--base-url": "https://a/v1",
+        "--model-id": "m1",
+        "--judge-model-id": "j1",
+    }
+    args[flag] = bad_value
+    cmd = [sys.executable, str(SCRIPT_PATH), "--config-dir", str(tmp_path)]
+    for k, v in args.items():
+        cmd.extend([k, v])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert proc.returncode == 1
+    assert "Error:" in proc.stderr
+    assert cfg.read_text(encoding="utf-8") == original
+
+
+def test_cli_rejects_malformed_env_credential_and_accepts_non_ascii_model(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    cfg = tmp_path / "config.yaml"
+    original = "model:\n  api_key: sk-original\n"
+    cfg.write_text(original, encoding="utf-8")
+
+    env = {**os.environ, "JUDGE_MODEL_ID": "bad model"}
+    bad_proc = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--config-dir", str(tmp_path), "--api-key", "sk-good"],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert bad_proc.returncode == 1
+    assert "Error:" in bad_proc.stderr
+    assert cfg.read_text(encoding="utf-8") == original
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "--config-dir",
+            str(tmp_path),
+            "--api-key",
+            "  sk-good  ",
+            "--model-id",
+            " 通义千问-max ",
+            "--judge-model-id",
+            " 裁判模型 ",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    saved = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    assert saved["model"]["api_key"] == "sk-good"
+    assert saved["model"]["model_id"] == "通义千问-max"
+    assert saved["judge"]["model_id"] == "裁判模型"

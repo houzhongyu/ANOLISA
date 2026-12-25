@@ -45,6 +45,7 @@ import math
 import os
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Iterable
 
@@ -84,6 +85,23 @@ def _mask(api_key: object) -> str:
     return f"{text[:4]}...{text[-4:]}"
 
 
+def _has_invalid_credential_chars(value: str) -> bool:
+    """Return True if *value* contains whitespace or Unicode control/format chars."""
+    return any(
+        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Zs")
+        for ch in value
+    )
+
+
+def _validate_credential_value(label: str, value: str) -> str:
+    """Reject credential values containing internal whitespace or control/format chars."""
+    if value and _has_invalid_credential_chars(value):
+        raise ValueError(
+            f"{label} must not contain whitespace or control characters"
+        )
+    return value
+
+
 def _clean_credential_field(role: str, field: str, value: object) -> str:
     """Validate and strip one string credential field from YAML config."""
     if value is None:
@@ -92,7 +110,7 @@ def _clean_credential_field(role: str, field: str, value: object) -> str:
         raise ValueError(
             f"section '{role}' field '{field}' must be a string, got {type(value).__name__}"
         )
-    return value.strip()
+    return _validate_credential_value(f"section '{role}' field '{field}'", value.strip())
 
 
 def _expand_path(path: str | Path) -> Path:
@@ -322,6 +340,13 @@ Examples:
         if not (base_url and model_id):
             print("Error: --base-url and --model-id are required with --api-key",
                   file=sys.stderr)
+            return 2
+        try:
+            api_key = _validate_credential_value("--api-key", api_key)
+            base_url = _validate_credential_value("--base-url", base_url)
+            model_id = _validate_credential_value("--model-id", model_id)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
             return 2
         targets = [{
             "role": "cli",
