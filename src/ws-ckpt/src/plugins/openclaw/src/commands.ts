@@ -26,7 +26,7 @@ const DEFAULT_TIMEOUT_MS = 240_000;
  * page into one stdout stream when `--limit`/`--cursor` are omitted.
  * Matches the 64 MiB response cap cosh-ng's own CkptClient applies.
  */
-const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /** The ws-ckpt CLI binary name. */
 const WS_CKPT_BIN = "ws-ckpt";
@@ -440,6 +440,7 @@ export async function runCrontab(
       const { stdout, stderr } = await execFileAsync("crontab", [tmpFile], {
         timeout,
         encoding: "utf-8",
+        maxBuffer: MAX_OUTPUT_BYTES,
       });
       return { exitCode: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
     } catch (error: unknown) {
@@ -456,6 +457,7 @@ export async function runCrontab(
     const { stdout, stderr } = await execFileAsync("crontab", args, {
       timeout,
       encoding: "utf-8",
+      maxBuffer: MAX_OUTPUT_BYTES,
     });
     return { exitCode: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
   } catch (error: unknown) {

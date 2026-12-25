@@ -10,6 +10,7 @@ vi.mock("child_process", () => {
 });
 
 import { execFile } from "child_process";
+import { MAX_OUTPUT_BYTES } from "../commands.js";
 import {
   EnvironmentChecker,
   type EnvironmentCheckResult,
@@ -37,13 +38,13 @@ describe("EnvironmentChecker", () => {
         1,
         "ws-ckpt",
         ["--version"],
-        { timeout: 5000, encoding: "utf-8" },
+        { timeout: 5000, encoding: "utf-8", maxBuffer: MAX_OUTPUT_BYTES },
       );
       expect(promisifiedMock).toHaveBeenNthCalledWith(
         2,
         "ws-ckpt",
         ["status"],
-        { timeout: 10000, encoding: "utf-8" },
+        { timeout: 10000, encoding: "utf-8", maxBuffer: MAX_OUTPUT_BYTES },
       );
     });
 
@@ -80,7 +81,7 @@ describe("EnvironmentChecker", () => {
       expect(promisifiedMock).toHaveBeenCalledWith(
         "ws-ckpt",
         ["--version"],
-        { timeout: 5000, encoding: "utf-8" },
+        { timeout: 5000, encoding: "utf-8", maxBuffer: MAX_OUTPUT_BYTES },
       );
     });
   });
