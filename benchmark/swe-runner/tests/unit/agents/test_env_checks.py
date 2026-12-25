@@ -29,7 +29,7 @@ from swe_runner.agents import (
     AgentEnvironmentError,
     register_agent_descriptor,
 )
-from swe_runner.agents.env_checks import check_agent_binary, check_agent_environment
+from swe_runner.agents.env_checks import check_agent_binary, check_agent_environment, check_disk_space
 
 
 class TestCheckAgentBinary:
@@ -165,3 +165,42 @@ class TestCheckAgentEnvironment:
 
         assert len(probed) == 1
         assert Path(probed[0]).resolve() == tmp_path.resolve()
+
+    @pytest.mark.parametrize(
+        ("method_name", "exc_factory", "expected_detail"),
+        [
+            ("resolve", lambda: RuntimeError("Symlink loop"), "Symlink loop"),
+            ("resolve", lambda: OSError("Permission denied"), "Permission denied"),
+            ("expanduser", lambda: RuntimeError("Could not determine home directory"), "Could not determine home directory"),
+            ("expanduser", lambda: OSError("Unreadable home"), "Unreadable home"),
+            ("exists", lambda: OSError("Stale file handle"), "Stale file handle"),
+        ],
+    )
+    def test_disk_path_resolution_errors_raise_agent_environment_error(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        method_name: str,
+        exc_factory: object,
+        expected_detail: str,
+    ) -> None:
+        mocker.patch("swe_runner.agents.env_checks.check_docker_available")
+        mocker.patch("swe_runner.agents.env_checks.check_agent_binary")
+        target = tmp_path / "not-yet-created" / "run"
+
+        with patch.object(Path, method_name, side_effect=exc_factory()):
+            with pytest.raises(AgentEnvironmentError) as direct_exc:
+                check_disk_space(min_gb=1.0, path=target)
+        assert f"Failed to check disk space for {str(target)!r}: {expected_detail}" == str(direct_exc.value)
+
+        with patch.object(Path, method_name, side_effect=exc_factory()):
+            with pytest.raises(AgentEnvironmentError) as env_exc:
+                check_agent_environment("openclaw", include_agent_specific=False, disk_path=target)
+        assert f"Failed to check disk space for {str(target)!r}: {expected_detail}" == str(env_exc.value)
+
+    def test_check_disk_space_wraps_unexpected_resolver_error_without_double_wrapping(self) -> None:
+        with (
+            patch("swe_runner.agents.env_checks._resolve_disk_usage_path", side_effect=RuntimeError("boom")),
+            pytest.raises(AgentEnvironmentError, match="^Failed to check disk space: boom$"),
+        ):
+            check_disk_space(min_gb=1.0, path="/tmp/missing")
